@@ -287,12 +287,12 @@ async function seedDepartments() {
 
   await prisma.userDepartment.createMany({
     data: userDepartments,
-    skipDuplicates: true,
+  
   });
 
   await prisma.employeeDepartment.createMany({
     data: employeeDepartments,
-    skipDuplicates: true,
+  
   });
 
   console.log('Seeding finished.');
@@ -323,7 +323,7 @@ async function seedDesignations() {
 
   await prisma.designation.createMany({
     data: availableDesignations,
-    skipDuplicates: true,
+    
   });
 
   console.log('Seeding finished.');

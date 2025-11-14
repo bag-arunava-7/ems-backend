@@ -12,7 +12,6 @@ import {
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { IsDateFormat } from 'src/common/validators/date-format.decorator';
-
 import {
   CompanyStatus,
   SalaryFieldCategory,
@@ -21,7 +20,6 @@ import {
   SalaryPaidStatus,
 } from '../enum/company.enum';
 
-// Base class for field rules
 export class SalaryFieldRuleDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -39,7 +37,6 @@ export class SalaryFieldRuleDto {
   requireRemarks?: boolean;
 }
 
-// Base class for all salary template fields
 export class SalaryTemplateFieldDto {
   @ApiProperty()
   @IsString()
@@ -85,8 +82,7 @@ export class SalaryTemplateFieldDto {
   description?: string;
 
   @ApiPropertyOptional({
-    description:
-      'If true, admin must fill this field for each employee each month',
+    description: 'If true, admin must fill this field for each employee each month',
     example: false,
     default: false,
   })
@@ -95,7 +91,6 @@ export class SalaryTemplateFieldDto {
   requiresAdminInput?: boolean = false;
 }
 
-// Group all salary template fields
 export class SalaryTemplateConfigDto {
   @ApiProperty({ type: [SalaryTemplateFieldDto] })
   @ValidateNested({ each: true })
@@ -117,7 +112,6 @@ export class SalaryTemplateConfigDto {
   customFields?: SalaryTemplateFieldDto[];
 }
 
-// Main DTO for company creation
 export class CreateCompanyDto {
   @ApiProperty({
     required: true,
@@ -188,152 +182,6 @@ export class CreateCompanyDto {
     required: true,
     type: SalaryTemplateConfigDto,
     description: 'Salary template configuration',
-    example: {
-      mandatoryFields: [
-        {
-          key: 'serialNumber',
-          label: 'S.No',
-          type: 'NUMBER',
-          category: 'MANDATORY_NO_RULES',
-          purpose: 'INFORMATION',
-          enabled: true,
-        },
-        {
-          key: 'companyName',
-          label: 'Company Name',
-          type: 'TEXT',
-          category: 'MANDATORY_NO_RULES',
-          purpose: 'INFORMATION',
-          enabled: true,
-        },
-        {
-          key: 'employeeName',
-          label: 'Employee Name',
-          type: 'TEXT',
-          category: 'MANDATORY_NO_RULES',
-          purpose: 'INFORMATION',
-          enabled: true,
-        },
-        {
-          key: 'designation',
-          label: 'Designation',
-          type: 'TEXT',
-          category: 'MANDATORY_NO_RULES',
-          purpose: 'INFORMATION',
-          enabled: true,
-        },
-        {
-          key: 'monthlyPay',
-          label: 'Monthly Pay',
-          type: 'NUMBER',
-          category: 'MANDATORY_NO_RULES',
-          purpose: 'CALCULATION',
-          enabled: true,
-        },
-        {
-          key: 'basicDuty',
-          label: 'Basic Duty',
-          type: 'NUMBER',
-          category: 'MANDATORY_WITH_RULES',
-          purpose: 'CALCULATION',
-          enabled: true,
-          rules: {
-            defaultValue: 30,
-          },
-        },
-        {
-          key: 'grossSalary',
-          label: 'Gross Salary',
-          type: 'NUMBER',
-          category: 'MANDATORY_NO_RULES',
-          purpose: 'CALCULATION',
-          enabled: true,
-        },
-        {
-          key: 'totalDeduction',
-          label: 'Total Deduction',
-          type: 'NUMBER',
-          category: 'MANDATORY_NO_RULES',
-          purpose: 'CALCULATION',
-          enabled: true,
-        },
-        {
-          key: 'netSalary',
-          label: 'Net Salary',
-          type: 'NUMBER',
-          category: 'MANDATORY_NO_RULES',
-          purpose: 'CALCULATION',
-          enabled: true,
-        },
-      ],
-      optionalFields: [
-        {
-          key: 'pf',
-          label: 'PF (12%)',
-          type: 'NUMBER',
-          category: 'OPTIONAL_NO_RULES',
-          purpose: 'DEDUCTION',
-          enabled: true,
-        },
-        {
-          key: 'esic',
-          label: 'ESIC (0.75%)',
-          type: 'NUMBER',
-          category: 'OPTIONAL_NO_RULES',
-          purpose: 'DEDUCTION',
-          enabled: true,
-        },
-        {
-          key: 'fatherName',
-          label: 'Father Name',
-          type: 'TEXT',
-          category: 'OPTIONAL_NO_RULES',
-          purpose: 'INFORMATION',
-          enabled: true,
-        },
-        {
-          key: 'uanNumber',
-          label: 'UAN No.',
-          type: 'TEXT',
-          category: 'OPTIONAL_NO_RULES',
-          purpose: 'INFORMATION',
-          enabled: true,
-        },
-        {
-          key: 'wagesPerDay',
-          label: 'Wages Per Day',
-          type: 'NUMBER',
-          category: 'OPTIONAL_NO_RULES',
-          purpose: 'CALCULATION',
-          enabled: true,
-        },
-        {
-          key: 'lwf',
-          label: 'LWF',
-          type: 'NUMBER',
-          category: 'OPTIONAL_WITH_RULES',
-          purpose: 'DEDUCTION',
-          enabled: true,
-          rules: {
-            defaultValue: 10,
-          },
-        },
-      ],
-      customFields: [
-        {
-          key: 'attendanceBonus',
-          label: 'Attendance Bonus',
-          type: 'NUMBER',
-          category: 'CUSTOM',
-          purpose: 'ALLOWANCE',
-          enabled: true,
-          rules: {
-            defaultValue: 500,
-          },
-          description: 'Bonus for full attendance',
-        },
-      ],
-    },
   })
   @ValidateNested()
   @Type(() => SalaryTemplateConfigDto)

@@ -1,5 +1,5 @@
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -194,7 +194,8 @@ enum SalaryType {
 }
 
 model Employee {
-  id                            String             @id @default(dbgenerated("concat('TSS', lpad(floor(random() * 10000)::text, 4, '0'))"))
+ id String @id @default(uuid())
+
   title                         Title
   firstName                     String
   lastName                      String

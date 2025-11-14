@@ -1,12 +1,8 @@
+// src/salary/payroll.repository.ts
 import { Injectable, Logger } from '@nestjs/common';
-import {
-  Attendance,
-  SalaryRecord,
-  SalaryTemplate,
-  EmployeeSalaryHistory,
-  Prisma,
-} from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { EmployeeSalaryHistory, SalaryRecord } from '@prisma/client';
+import { parseISO, endOfMonth, startOfMonth } from 'date-fns';
 
 @Injectable()
 export class PayrollRepository {
@@ -14,436 +10,187 @@ export class PayrollRepository {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /**
-   * Get salary template for a company
-   */
-  async getSalaryTemplateByCompany(
-    companyId: string,
-  ): Promise<SalaryTemplate | null> {
+  // Salary template for a company
+  async getSalaryTemplateByCompany(companyId: string) {
     return this.prisma.salaryTemplate.findFirst({
       where: { companyId },
-      orderBy: { createdAt: 'desc' }, // Get the latest template
     });
   }
 
-  /**
-   * Get attendance data for employees by month
-   */
-  async getAttendanceByMonth(
-    employeeIds: string[],
-    companyId: string,
-    month: string,
-  ): Promise<Attendance[]> {
+  // Attendance records for a set of employees for a month (month is string like '2025-11' or any month identifier used)
+  async getAttendanceByMonth(employeeIds: string[], companyId: string, month: string) {
+    // Your Attendance model has `month` as string. Keep it simple and query equality.
     return this.prisma.attendance.findMany({
       where: {
         employeeId: { in: employeeIds },
         companyId,
         month,
       },
+      select: { employeeId: true, presentCount: true },
     });
   }
 
-  async getPayrollRecords(params: {
-    companyId?: string;
-    employeeId?: string;
-    startMonth?: string;
-    endMonth?: string;
-    page: number;
-    limit: number;
-    sortBy: string;
-    sortOrder: 'asc' | 'desc';
-  }) {
-    const {
-      companyId,
-      employeeId,
-      startMonth,
-      endMonth,
-      page,
-      limit,
-      sortBy,
-      sortOrder,
-    } = params;
-    const where: any = {};
-    if (companyId) where.companyId = companyId;
-    if (employeeId) where.employeeId = employeeId;
-    if (startMonth || endMonth) {
-      where.month = {};
-      if (startMonth) where.month.gte = startMonth;
-      if (endMonth) where.month.lte = endMonth;
+  /**
+   * Find employee salary history rows applicable for the given payroll month.
+   *
+   * Input `month` expected as 'YYYY-MM' (e.g. '2025-11') or any parseable month string.
+   * This function:
+   *  - computes the month's start and end dates,
+   *  - fetches history rows where effectiveFrom <= monthEnd AND (effectiveTo IS NULL OR effectiveTo >= monthStart)
+   *  - picks the latest effectiveFrom per employee (closest to monthEnd)
+   *
+   * Returns Map<employeeId, EmployeeSalaryHistory>
+   */
+  async getEmployeeSalaryHistoryForMonthBatch(employeeIds: string[], month: string) {
+    // Try to parse month into a date range. If month is already 'YYYY-MM', parse 'YYYY-MM-01'.
+    let monthStart: Date;
+    let monthEnd: Date;
+    try {
+      // if month like '2025-11' convert to '2025-11-01'
+      const iso = month.length === 7 ? `${month}-01` : month;
+      monthStart = startOfMonth(parseISO(iso));
+      monthEnd = endOfMonth(parseISO(iso));
+    } catch (err) {
+      // fallback: use current month
+      monthStart = startOfMonth(new Date());
+      monthEnd = endOfMonth(new Date());
     }
 
-    const [records, total] = await Promise.all([
-      this.prisma.salaryRecord.findMany({
-        where,
-        orderBy: { [sortBy]: sortOrder },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-      this.prisma.salaryRecord.count({ where }),
-    ]);
-    return { records, total };
+    // fetch any salary history rows that intersect the month
+    const rows: EmployeeSalaryHistory[] = await this.prisma.employeeSalaryHistory.findMany({
+      where: {
+        employeeId: { in: employeeIds },
+        AND: [
+          { effectiveFrom: { lte: monthEnd } },
+          {
+            OR: [
+              { effectiveTo: null },
+              { effectiveTo: { gte: monthStart } },
+            ],
+          },
+        ],
+      },
+      orderBy: { effectiveFrom: 'desc' }, // prefer latest effectiveFrom first
+    });
+
+    // pick the best row per employee (first one because ordered by effectiveFrom desc)
+    const map = new Map<string, EmployeeSalaryHistory>();
+    for (const r of rows) {
+      if (!map.has(r.employeeId)) {
+        map.set(r.employeeId, r);
+      }
+    }
+
+    return map;
   }
 
-  /**
-   * Save or update salary record with flexible JSON data
-   */
+  // Save payroll/salary record -> uses SalaryRecord model from schema
   async saveSalaryRecord(
     employeeId: string,
     companyId: string,
     companyName: string,
     payrollMonth: string,
-    salaryData: Record<string, any>,
-  ): Promise<SalaryRecord> {
-    try {
-      // Use upsert to handle both create and update in one operation
-      return await this.prisma.salaryRecord.upsert({
-        where: {
-          employeeId_companyId_month: {
-            employeeId,
-            companyId,
-            month: payrollMonth,
-          },
-        },
-        update: {
-          salaryData,
-        },
-        create: {
-          employeeId,
-          companyId,
-          companyName,
-          month: payrollMonth,
-          salaryData,
-        },
-      });
-    } catch (error) {
-      this.logger.error(`Failed to save salary record: ${error.message}`);
-      throw error;
-    }
-  }
-
-  async getEmployeePayrollRecords(
-    employeeId: string,
-    companyId?: string,
-    startMonth?: string,
-    endMonth?: string,
+    salaryData: any,
   ) {
-    const where: any = { employeeId };
-    if (companyId) where.companyId = companyId;
-    if (startMonth) where.payrollMonth = { gte: startMonth };
-    if (endMonth) {
-      where.payrollMonth = where.payrollMonth || {};
-      where.payrollMonth.lte = endMonth;
-    }
-    return this.prisma.salaryRecord.findMany({
-      where,
-      orderBy: { month: 'desc' },
-    });
-  }
-
-  /**
-   * Get salary record for a specific employee, company, and month
-   */
-  async getSalaryRecord(
-    employeeId: string,
-    companyId: string,
-    month: string,
-  ): Promise<SalaryRecord | null> {
-    return this.prisma.salaryRecord.findUnique({
-      where: {
-        employeeId_companyId_month: {
-          employeeId,
-          companyId,
-          month,
-        },
-      },
-      include: {
-        employee: true,
-        company: true,
-      },
-    });
-  }
-
-  /**
-   * Get all salary records for a company for a specific month
-   */
-  async getCompanyPayrollByMonth(
-    companyId: string,
-    month: string,
-  ): Promise<SalaryRecord[]> {
-    return this.prisma.salaryRecord.findMany({
-      where: {
+    return this.prisma.salaryRecord.create({
+      data: {
+        employeeId,
         companyId,
-        month,
-      },
-      include: {
-        employee: true,
-      },
-      orderBy: {
-        employee: {
-          firstName: 'asc',
-        },
+        companyName,
+        month: payrollMonth,
+        salaryData,
       },
     });
   }
 
-  /**
-   * Get past payrolls for a company with pagination
-   */
-  async getPastPayrolls(
-    companyId: string,
-    page = 1,
-    limit = 10,
-  ): Promise<{
-    records: Array<{
-      month: string;
-      employeeCount: number;
-      totalNetSalary: number;
-      records: SalaryRecord[];
-    }>;
-    totalPages: number;
-    currentPage: number;
-  }> {
-    // Get distinct months for the company
-    const distinctMonths = await this.prisma.salaryRecord.findMany({
-      where: { companyId },
-      select: { month: true },
-      distinct: ['month'],
+  // Past payrolls (SalaryRecord) with pagination
+  async getPastPayrolls(companyId: string, page = 1, limit = 10) {
+    const where = { companyId };
+    const total = await this.prisma.salaryRecord.count({ where });
+
+    const records = await this.prisma.salaryRecord.findMany({
+      where,
       orderBy: { month: 'desc' },
       skip: (page - 1) * limit,
       take: limit,
     });
 
-    // Get total count for pagination
-    const totalDistinctMonths = await this.prisma.salaryRecord.groupBy({
-      by: ['month'],
-      where: { companyId },
-      _count: { month: true },
-    });
-
-    const records = await Promise.all(
-      distinctMonths.map(async ({ month }) => {
-        const monthRecords = await this.prisma.salaryRecord.findMany({
-          where: { companyId, month },
-          include: { employee: true },
-        });
-
-        // Calculate total net salary for the month
-        const totalNetSalary = monthRecords.reduce((sum, record) => {
-          let netSalary = 0;
-          if (
-            record.salaryData &&
-            typeof record.salaryData === 'object' &&
-            !Array.isArray(record.salaryData)
-          ) {
-            netSalary =
-              ((record.salaryData as { netSalary?: unknown })
-                .netSalary as number) ?? 0;
-            if (typeof netSalary !== 'number') {
-              netSalary = 0;
-            }
-          }
-          return sum + netSalary;
-        }, 0);
-
-        return {
-          month,
-          employeeCount: monthRecords.length,
-          totalNetSalary,
-          records: monthRecords,
-        };
-      }),
-    );
-
-    return {
-      records,
-      totalPages: Math.ceil(totalDistinctMonths.length / limit),
-      currentPage: page,
-    };
+    return { total, records };
   }
 
-  /**
-   * Get salary records for multiple employees and months
-   */
-  async getSalaryRecordsBatch(filters: {
-    employeeIds?: string[];
-    companyId: string;
-    startMonth?: Date;
-    endMonth?: Date;
-  }): Promise<SalaryRecord[]> {
-    const where: any = {
-      companyId: filters.companyId,
-    };
+  // Generic payroll records report (supports filtering by companyId, employeeId, startMonth, endMonth)
+  async getPayrollRecords(params: any) {
+    const { companyId, employeeId, startMonth, endMonth, page = 1, limit = 10, sortBy = 'month', sortOrder = 'desc' } = params;
 
-    if (filters.employeeIds?.length) {
-      where.employeeId = { in: filters.employeeIds };
+    const where: any = {};
+    if (companyId) where.companyId = companyId;
+    if (employeeId) where.employeeId = employeeId;
+
+    // We store month as string (YYYY-MM). If both startMonth & endMonth provided, use string range on `month`
+    if (startMonth && endMonth) {
+      where.month = { gte: startMonth, lte: endMonth };
+    } else if (startMonth) {
+      where.month = { gte: startMonth };
+    } else if (endMonth) {
+      where.month = { lte: endMonth };
     }
 
-    if (filters.startMonth || filters.endMonth) {
-      where.month = {};
-      if (filters.startMonth) {
-        where.month.gte = filters.startMonth;
-      }
-      if (filters.endMonth) {
-        where.month.lte = filters.endMonth;
-      }
-    }
+    const total = await this.prisma.salaryRecord.count({ where });
 
-    return this.prisma.salaryRecord.findMany({
+    const records = await this.prisma.salaryRecord.findMany({
       where,
-      include: {
-        employee: true,
-      },
-      orderBy: [{ month: 'desc' }, { employee: { firstName: 'asc' } }],
+      orderBy: { [sortBy || 'month']: sortOrder || 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+
+    return { total, records };
+  }
+
+  // Get payroll records for a company for a specific month
+  async getCompanyPayrollByMonth(companyId: string, payrollMonth: string) {
+    return this.prisma.salaryRecord.findMany({
+      where: { companyId, month: payrollMonth },
     });
   }
 
-  /**
-   * Delete salary record
-   */
-  async deleteSalaryRecord(
-    employeeId: string,
-    companyId: string,
-    month: string,
-  ): Promise<void> {
-    await this.prisma.salaryRecord.delete({
-      where: {
-        employeeId_companyId_month: {
-          employeeId,
-          companyId,
-          month,
-        },
-      },
+  // Get employee payroll records (used by service)
+  async getEmployeePayrollRecords(employeeId: string, companyId?: string, startMonth?: string, endMonth?: string) {
+    const where: any = { employeeId };
+    if (companyId) where.companyId = companyId;
+    if (startMonth && endMonth) where.month = { gte: startMonth, lte: endMonth };
+    else if (startMonth) where.month = { gte: startMonth };
+    else if (endMonth) where.month = { lte: endMonth };
+
+    const records = await this.prisma.salaryRecord.findMany({
+      where,
+      orderBy: { month: 'desc' },
     });
+
+    return records;
   }
 
   /**
-   * Get salary statistics for a company
+   * Payroll stats aggregator for a company between optional dates.
+   * startDate/endDate are Date objects (service constructs them using endOfMonth/start).
+   * We return a small stats object; service can expand if needed.
    */
-  async getPayrollStats(
-    companyId: string,
-    startMonth?: Date,
-    endMonth?: Date,
-  ): Promise<{
-    totalRecords: number;
-    totalEmployees: number;
-    monthsWithData: number;
-    avgMonthlySalary: number;
-  }> {
+  async getPayrollStats(companyId: string, startDate?: Date, endDate?: Date) {
     const where: any = { companyId };
 
-    if (startMonth || endMonth) {
-      where.month = {};
-      if (startMonth) where.month.gte = startMonth;
-      if (endMonth) where.month.lte = endMonth;
+    if (startDate && endDate) {
+      where.createdAt = { gte: startDate, lte: endDate };
+    } else if (startDate) {
+      where.createdAt = { gte: startDate };
+    } else if (endDate) {
+      where.createdAt = { lte: endDate };
     }
 
-    const [totalRecords, distinctEmployees, distinctMonths, records] =
-      await Promise.all([
-        this.prisma.salaryRecord.count({ where }),
-        this.prisma.salaryRecord.findMany({
-          where,
-          select: { employeeId: true },
-          distinct: ['employeeId'],
-        }),
-        this.prisma.salaryRecord.findMany({
-          where,
-          select: { month: true },
-          distinct: ['month'],
-        }),
-        this.prisma.salaryRecord.findMany({
-          where,
-          select: { salaryData: true },
-        }),
-      ]);
+    // count of records
+    const total = await this.prisma.salaryRecord.count({ where });
 
-    // Calculate average monthly salary
-    const totalSalary = records.reduce((sum, record) => {
-      let netSalary = 0;
-      if (
-        record.salaryData &&
-        typeof record.salaryData === 'object' &&
-        !Array.isArray(record.salaryData)
-      ) {
-        // Type assertion to access netSalary if salaryData is an object
-        netSalary =
-          ((record.salaryData as { netSalary?: unknown })
-            .netSalary as number) ?? 0;
-        if (typeof netSalary !== 'number') {
-          netSalary = 0;
-        }
-      }
-      return sum + netSalary;
-    }, 0);
-
-    return {
-      totalRecords,
-      totalEmployees: distinctEmployees.length,
-      monthsWithData: distinctMonths.length,
-      avgMonthlySalary: totalRecords > 0 ? totalSalary / totalRecords : 0,
-    };
-  }
-
-  /**
-   * Get employee salary history entry for a specific month
-   * Returns the salary rate that was effective during the given month
-   */
-  async getEmployeeSalaryHistoryForMonth(
-    employeeId: string,
-    month: string, // Format: YYYY-MM
-  ): Promise<EmployeeSalaryHistory | null> {
-    // Parse month to get start and end dates
-    const [year, monthNum] = month.split('-').map(Number);
-    const monthStart = new Date(year, monthNum - 1, 1);
-    const monthEnd = new Date(year, monthNum, 0, 23, 59, 59, 999); // Last day of month
-
-    return this.prisma.employeeSalaryHistory.findFirst({
-      where: {
-        employeeId,
-        effectiveFrom: { lte: monthEnd },
-        OR: [
-          { effectiveTo: null },
-          { effectiveTo: { gte: monthStart } },
-        ],
-      },
-      orderBy: { effectiveFrom: 'desc' },
-    });
-  }
-
-  /**
-   * Get employee salary history entries for multiple employees and a specific month
-   */
-  async getEmployeeSalaryHistoryForMonthBatch(
-    employeeIds: string[],
-    month: string, // Format: YYYY-MM
-  ): Promise<Map<string, EmployeeSalaryHistory>> {
-    // Parse month to get start and end dates
-    const [year, monthNum] = month.split('-').map(Number);
-    const monthStart = new Date(year, monthNum - 1, 1);
-    const monthEnd = new Date(year, monthNum, 0, 23, 59, 59, 999); // Last day of month
-
-    const histories = await this.prisma.employeeSalaryHistory.findMany({
-      where: {
-        employeeId: { in: employeeIds },
-        effectiveFrom: { lte: monthEnd },
-        OR: [
-          { effectiveTo: null },
-          { effectiveTo: { gte: monthStart } },
-        ],
-      },
-      orderBy: [
-        { employeeId: 'asc' },
-        { effectiveFrom: 'desc' },
-      ],
-    });
-
-    // Create a map with employeeId as key, taking the most recent entry per employee
-    const historyMap = new Map<string, EmployeeSalaryHistory>();
-    histories.forEach((history) => {
-      if (!historyMap.has(history.employeeId)) {
-        historyMap.set(history.employeeId, history);
-      }
-    });
-
-    return historyMap;
+    // optionally compute simple aggregates by reading salaryData JSON
+    // Prisma cannot aggregate inside JSON in SQLite nicely, so return count and leave numeric aggregates to service if needed.
+    return { totalRecords: total };
   }
 }

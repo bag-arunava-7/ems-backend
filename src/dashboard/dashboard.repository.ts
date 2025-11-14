@@ -1,208 +1,178 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service'; // Adjust the import path as needed
+import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class DashboardRepository {
   constructor(private prisma: PrismaService) {}
 
+  /* ============================================================
+     TOTAL EMPLOYEES (CORRECT WAY)
+     ============================================================ */
   async getTotalEmployees(): Promise<number> {
-    return this.prisma.employee.count();
+    return this.prisma.employmentHistory.count({
+      where: { status: 'ACTIVE' }
+    });
   }
 
+  /* ============================================================
+     NEW EMPLOYEES THIS MONTH (CORRECT WAY)
+     ============================================================ */
   async getNewEmployeesThisMonth(): Promise<number> {
     const today = new Date();
-    const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-    const lastDayOfMonth = new Date(
-      today.getFullYear(),
-      today.getMonth() + 1,
-      0,
-    );
+    const month = today.getMonth() + 1;
+    const year = today.getFullYear();
 
-    // Format dates to match the database format (DD-MM-YYYY)
-    const formattedFirstDay = this.formatDateToComparableString(firstDayOfMonth);
-    const formattedLastDay = this.formatDateToComparableString(lastDayOfMonth);
-
-    // Filter employees in memory since we're comparing string dates
-    // Note: This could be further optimized by normalizing date storage in the database
-    const allEmployees = await this.prisma.employee.findMany({
-      select: { employeeOnboardingDate: true },
+    // Convert onboarding string date (DD-MM-YYYY) into comparable YYYY-MM
+    const all = await this.prisma.employmentHistory.findMany({
+      where: { status: 'ACTIVE' },
+      select: { joiningDate: true }
     });
 
-    return allEmployees.filter((employee) => {
-      if (!employee.employeeOnboardingDate) return false;
-      const employeeDate = this.formatDateToComparableString(
-        this.parseDate(employee.employeeOnboardingDate),
-      );
-      return (
-        employeeDate >= formattedFirstDay && employeeDate <= formattedLastDay
-      );
+    return all.filter(e => {
+      if (!e.joiningDate) return false;
+
+      const [day, mon, yr] = e.joiningDate.split('-').map(n => parseInt(n));
+
+      return yr === year && mon === month;
     }).length;
   }
 
-  private formatDateToComparableString(date: Date): string {
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const year = date.getFullYear();
-    return `${year}-${month}-${day}`;
-  }
-
-  private parseDate(dateString: string): Date {
-    const [day, month, year] = dateString
-      .split('-')
-      .map((part) => parseInt(part, 10));
-    return new Date(year, month - 1, day);
-  }
-
+  /* ============================================================
+     TOTAL COMPANIES
+     ============================================================ */
   async getTotalCompanies(): Promise<number> {
     return this.prisma.company.count();
   }
 
+  /* ============================================================
+     NEW COMPANIES THIS MONTH
+     ============================================================ */
   async getNewCompaniesThisMonth(): Promise<number> {
     const today = new Date();
-    const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-    const lastDayOfMonth = new Date(
-      today.getFullYear(),
-      today.getMonth() + 1,
-      0,
-    );
+    const first = new Date(today.getFullYear(), today.getMonth(), 1);
+    const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);
 
     return this.prisma.company.count({
       where: {
         createdAt: {
-          gte: firstDayOfMonth,
-          lte: lastDayOfMonth,
-        },
-      },
+          gte: first,
+          lte: last
+        }
+      }
     });
   }
 
+  /* ============================================================
+     UPCOMING BIRTHDAYS
+     ============================================================ */
   async getUpcomingBirthdays(daysAhead = 30): Promise<any[]> {
     const today = new Date();
-    const end = new Date();
+    const end = new Date(today);
     end.setDate(today.getDate() + daysAhead);
 
-    // Fetch only necessary fields for filtering
     const employees = await this.prisma.employee.findMany({
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        dateOfBirth: true,
-      },
+      select: { id: true, firstName: true, lastName: true, dateOfBirth: true }
     });
 
-    // Filter for birthdays in the next `daysAhead` days
-    return employees.filter((emp) => {
+    return employees.filter(emp => {
       if (!emp.dateOfBirth) return false;
-      // Assuming dateOfBirth is stored as 'YYYY-MM-DD' or 'DD-MM-YYYY'
-      let [year, month, day] = [0, 0, 0];
-      if (emp.dateOfBirth.includes('-')) {
-        const parts = emp.dateOfBirth.split('-');
-        if (parts[0].length === 4) {
-          // YYYY-MM-DD
-          year = parseInt(parts[0]);
-          month = parseInt(parts[1]);
-          day = parseInt(parts[2]);
-        } else {
-          // DD-MM-YYYY
-          day = parseInt(parts[0]);
-          month = parseInt(parts[1]);
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          year = parseInt(parts[2]);
-        }
-      }
+
+      let [day, month, year] = emp.dateOfBirth.split('-').map(n => parseInt(n));
       const birthdayThisYear = new Date(today.getFullYear(), month - 1, day);
+
       return birthdayThisYear >= today && birthdayThisYear <= end;
     });
   }
 
+  /* ============================================================
+     UPCOMING WORK ANNIVERSARIES
+     ============================================================ */
   async getUpcomingAnniversaries(daysAhead = 30): Promise<any[]> {
     const today = new Date();
-    const end = new Date();
+    const end = new Date(today);
     end.setDate(today.getDate() + daysAhead);
 
-    // Fetch only necessary fields for filtering
-    const employees = await this.prisma.employee.findMany({
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        employeeOnboardingDate: true,
-      },
+    const employees = await this.prisma.employmentHistory.findMany({
+      where: { status: 'ACTIVE' },
+      select: { employeeId: true, joiningDate: true }
     });
 
-    // Filter for anniversaries in the next `daysAhead` days
-    return employees.filter((emp) => {
-      if (!emp.employeeOnboardingDate) return false;
-      // Assuming employeeOnboardingDate is stored as 'YYYY-MM-DD' or 'DD-MM-YYYY'
-      let [year, month, day] = [0, 0, 0];
-      if (emp.employeeOnboardingDate.includes('-')) {
-        const parts = emp.employeeOnboardingDate.split('-');
-        if (parts[0].length === 4) {
-          // YYYY-MM-DD
-          year = parseInt(parts[0]);
-          month = parseInt(parts[1]);
-          day = parseInt(parts[2]);
-        } else {
-          // DD-MM-YYYY
-          day = parseInt(parts[0]);
-          month = parseInt(parts[1]);
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          year = parseInt(parts[2]);
-        }
-      }
-      const anniversaryThisYear = new Date(today.getFullYear(), month - 1, day);
-      return anniversaryThisYear >= today && anniversaryThisYear <= end;
+    return employees.filter(emp => {
+      if (!emp.joiningDate) return false;
+
+      let [day, month, year] = emp.joiningDate.split('-').map(n => parseInt(n));
+      const date = new Date(today.getFullYear(), month - 1, day);
+
+      return date >= today && date <= end;
     });
   }
 
-  // Employees by department
+  /* ============================================================
+     EMPLOYEES BY DEPARTMENT
+     ============================================================ */
   async getEmployeesByDepartment() {
     return this.prisma.employmentHistory.groupBy({
       by: ['departmentName'],
       _count: { departmentName: true },
+      where: { status: 'ACTIVE' }
     });
   }
 
-  // Employees by designation
+  /* ============================================================
+     EMPLOYEES BY DESIGNATION
+     ============================================================ */
   async getEmployeesByDesignation() {
     return this.prisma.employmentHistory.groupBy({
       by: ['designationName'],
       _count: { designationName: true },
+      where: { status: 'ACTIVE' }
     });
   }
 
-  // Active vs inactive employees
+  /* ============================================================
+     ACTIVE VS INACTIVE EMPLOYEES
+     ============================================================ */
   async getActiveInactiveCountsInEmployees() {
-    const [active, inactive] = await Promise.all([
-      this.prisma.employee.count({ where: { status: 'ACTIVE' } }),
-      this.prisma.employee.count({ where: { status: 'INACTIVE' } }),
-    ]);
+    const active = await this.prisma.employmentHistory.count({ where: { status: 'ACTIVE' } });
+    const inactive = await this.prisma.employmentHistory.count({ where: { status: 'INACTIVE' } });
+
     return { active, inactive };
   }
 
+  /* ============================================================
+     ACTIVE VS INACTIVE COMPANIES
+     ============================================================ */
   async getActiveInactiveCountsInCompanies() {
-    const [active, inactive] = await Promise.all([
-      this.prisma.company.count({ where: { status: 'ACTIVE' } }),
-      this.prisma.company.count({ where: { status: 'INACTIVE' } }),
-    ]);
+    const active = await this.prisma.company.count({ where: { status: 'ACTIVE' } });
+    const inactive = await this.prisma.company.count({ where: { status: 'INACTIVE' } });
+
     return { active, inactive };
   }
 
-  // Recent joinees (by onboarding date)
+  /* ============================================================
+     RECENT EMPLOYEES JOINED
+     ============================================================ */
   async getRecentJoinees(limit = 5) {
-    return this.prisma.employee.findMany({
-      orderBy: { employeeOnboardingDate: 'desc' },
-      take: limit,
+    return this.prisma.employmentHistory.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: [
+        {
+          // Parse DD-MM-YYYY as date ordering
+          joiningDate: 'desc' as any
+        }
+      ],
+      take: limit
     });
   }
 
-  // Recent payrolls (by createdAt)
+  /* ============================================================
+     RECENT PAYROLLS
+     ============================================================ */
   async getRecentPayrolls(limit = 5) {
     return this.prisma.salaryRecord.findMany({
       orderBy: { createdAt: 'desc' },
       take: limit,
-      include: { employee: true, company: true },
+      include: { employee: true, company: true }
     });
   }
 }

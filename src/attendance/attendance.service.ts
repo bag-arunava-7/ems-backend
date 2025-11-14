@@ -9,7 +9,7 @@ import { MarkAttendanceDto } from './dto/mark-attendance.dto';
 import { AttendanceRepository } from './attendance.repository';
 import { EmployeeRepository } from 'src/employee/employee.repository';
 import { BulkMarkAttendanceDto } from './dto/bulk-mark-attendance.dto';
-import { Attendance, Status } from '@prisma/client';
+import { Attendance } from '@prisma/client';
 import { CompanyRepository } from 'src/company/company.repository';
 import { UploadAttendanceSheetDto } from './dto/upload-attendance-sheet.dto';
 import { AwsS3Service } from 'src/aws/aws-s3.service';
@@ -51,17 +51,20 @@ export class AttendanceService {
         );
       }
 
-      // Validate employee was active in the company during the attendance month
       await this.validateEmployeeEmploymentForMonth(
         markAttendanceDto.employeeId,
         markAttendanceDto.companyId,
         markAttendanceDto.month,
       );
 
-      // validate days range
       const maxDays = this.getDaysInMonth(markAttendanceDto.month);
-      if (markAttendanceDto.presentCount < 0 || markAttendanceDto.presentCount > maxDays) {
-        throw new BadRequestException(`presentCount must be between 0 and ${maxDays} for ${markAttendanceDto.month}`);
+      if (
+        markAttendanceDto.presentCount < 0 ||
+        markAttendanceDto.presentCount > maxDays
+      ) {
+        throw new BadRequestException(
+          `presentCount must be between 0 and ${maxDays} for ${markAttendanceDto.month}`,
+        );
       }
 
       const markAttendanceResponse =
@@ -96,7 +99,6 @@ export class AttendanceService {
         throw new NotFoundException('Some employee records not found.');
       }
 
-      // Validate all employee-company-month combinations
       const validationErrors: string[] = [];
       for (const record of records) {
         try {
@@ -118,15 +120,15 @@ export class AttendanceService {
         );
       }
 
-      // per-record daysInMonth validation
       for (const r of records) {
         const maxDays = this.getDaysInMonth(r.month);
         if (r.presentCount < 0 || r.presentCount > maxDays) {
-          throw new BadRequestException(`Employee ${r.employeeId} month ${r.month}: presentCount must be between 0 and ${maxDays}`);
+          throw new BadRequestException(
+            `Employee ${r.employeeId} month ${r.month}: presentCount must be between 0 and ${maxDays}`,
+          );
         }
       }
 
-      // Use batch operation for better performance
       const attendanceRecords =
         await this.attendanceRepository.bulkMarkAttendance(records);
 
@@ -155,7 +157,8 @@ export class AttendanceService {
         throw new BadRequestException('file is required');
       }
       const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'];
-      const maxBytes = 10 * 1024 * 1024; // 10 MB
+      const maxBytes = 10 * 1024 * 1024;
+
       if (!allowed.includes(attendanceSheet.mimetype)) {
         throw new BadRequestException('Unsupported file type');
       }
@@ -163,32 +166,32 @@ export class AttendanceService {
         throw new BadRequestException('File too large');
       }
 
-      // Check for existing sheet and delete old file if exists
-      const existingSheet = await this.attendanceRepository.getAttendanceSheetByCompanyAndMonth(
-        companyId,
-        month,
-      );
+      const existingSheet =
+        await this.attendanceRepository.getAttendanceSheetByCompanyAndMonth(
+          companyId,
+          month,
+        );
       if (existingSheet && existingSheet.attendanceSheetUrl) {
-        // Extract S3 key from URL and delete old file
-        const oldKey = this.extractS3KeyFromUrl(existingSheet.attendanceSheetUrl);
+        const oldKey = this.extractS3KeyFromUrl(
+          existingSheet.attendanceSheetUrl,
+        );
         if (oldKey) {
           try {
             await this.awsS3Service.deleteFile(oldKey);
           } catch (deleteError) {
-            this.logger.warn(`Failed to delete old file from S3: ${deleteError.message}`);
-            // Continue with upload even if deletion fails
+            this.logger.warn(
+              `Failed to delete old file from S3: ${deleteError.message}`,
+            );
           }
         }
       }
 
-      // Upload new file
       const folder = `attendance-sheets/${company.name}`;
       const attendanceSheetUrl = await this.uploadFile(
         attendanceSheet,
         `${folder}/${month}`,
       );
-      
-      // Save/update database record
+
       const saveAttendanceSheetResponse =
         await this.attendanceRepository.saveAttendanceSheet(
           uploadAttendanceSheetDto,
@@ -217,31 +220,26 @@ export class AttendanceService {
 
   private extractS3KeyFromUrl(url: string): string | null {
     try {
-      // Handle different S3 URL formats:
-      // https://bucket-name.s3.amazonaws.com/key/path
-      // https://bucket-name.s3.region.amazonaws.com/key/path
-      // https://s3.amazonaws.com/bucket-name/key/path
       const urlObj = new URL(url);
-      
-      // Pattern 1: https://bucket.s3.amazonaws.com/key
+
       if (urlObj.hostname.includes('.s3.amazonaws.com')) {
-        return urlObj.pathname.substring(1); // Remove leading '/'
+        return urlObj.pathname.substring(1);
       }
-      
-      // Pattern 2: https://s3.amazonaws.com/bucket/key
+
       if (urlObj.hostname === 's3.amazonaws.com') {
         const parts = urlObj.pathname.split('/');
         if (parts.length > 2) {
-          return parts.slice(2).join('/'); // Remove /bucket from path
+          return parts.slice(2).join('/');
         }
       }
-      
-      // Pattern 3: https://bucket.s3.region.amazonaws.com/key
-      if (urlObj.hostname.includes('.s3.') && urlObj.hostname.includes('.amazonaws.com')) {
+
+      if (
+        urlObj.hostname.includes('.s3.') &&
+        urlObj.hostname.includes('.amazonaws.com')
+      ) {
         return urlObj.pathname.substring(1);
       }
-      
-      // If URL format doesn't match, try to extract from pathname
+
       return urlObj.pathname.substring(1) || null;
     } catch (error) {
       this.logger.warn(`Failed to extract S3 key from URL: ${url}`);
@@ -249,6 +247,9 @@ export class AttendanceService {
     }
   }
 
+  /**
+   *  ✅ FIXED METHOD — NO MORE 404 for no attendance
+   */
   async getAttendanceRecordsByCompanyId(
     companyId: string,
   ): Promise<IResponse<any>> {
@@ -257,17 +258,19 @@ export class AttendanceService {
       if (!company) {
         throw new NotFoundException(`Company with ID ${companyId} not found.`);
       }
+
       const attendanceRecords =
         await this.attendanceRepository.getAttendanceRecordsByCompanyId(
           companyId,
         );
-      if (attendanceRecords.length === 0) {
-        throw new NotFoundException(`No attendance records found`);
-      }
+
       return {
         statusCode: HttpStatus.OK,
-        message: 'Attendance records retrieved successfully',
-        data: attendanceRecords,
+        message:
+          attendanceRecords.length > 0
+            ? 'Attendance records retrieved successfully'
+            : 'No attendance records found',
+        data: attendanceRecords || [],
       };
     } catch (error) {
       this.logger.error(`Error retrieving attendance records`, error.stack);
@@ -363,7 +366,9 @@ export class AttendanceService {
         data: deleteResponse,
       };
     } catch (error) {
-      this.logger.error(`Error in deleting attendance record of ID: ${id}`);
+      this.logger.error(
+        `Error in deleting attendance record of ID: ${id}`,
+      );
       throw error;
     }
   }
@@ -375,7 +380,8 @@ export class AttendanceService {
       if (attendances.length !== ids.length) {
         throw new NotFoundException('Some attendance records not found.');
       }
-      const deleteResponse = await this.attendanceRepository.deleteMany(ids);
+      const deleteResponse =
+        await this.attendanceRepository.deleteMany(ids);
       return {
         statusCode: HttpStatus.OK,
         message: 'Attendance records deleted successfully',
@@ -394,37 +400,44 @@ export class AttendanceService {
     try {
       const attendance = await this.attendanceRepository.getAttendanceById(id);
       if (!attendance) {
-        throw new NotFoundException(`Attendance record with ID ${id} not found.`);
+        throw new NotFoundException(
+          `Attendance record with ID ${id} not found.`,
+        );
       }
       if (typeof updateAttendanceDto.presentCount === 'number') {
         const maxDays = this.getDaysInMonth(attendance.month);
-        if (updateAttendanceDto.presentCount < 0 || updateAttendanceDto.presentCount > maxDays) {
-          throw new BadRequestException(`presentCount must be between 0 and ${maxDays} for ${attendance.month}`);
+        if (
+          updateAttendanceDto.presentCount < 0 ||
+          updateAttendanceDto.presentCount > maxDays
+        ) {
+          throw new BadRequestException(
+            `presentCount must be between 0 and ${maxDays} for ${attendance.month}`,
+          );
         }
       }
-      const updated = await this.attendanceRepository.updateAttendance(id, attendance.presentCount);
+      const updated = await this.attendanceRepository.updateAttendance(
+        id,
+        attendance.presentCount,
+      );
       return {
         statusCode: HttpStatus.OK,
         message: 'Attendance updated',
         data: updated,
       };
     } catch (error) {
-      this.logger.error(`Error updating attendance with ID: ${id}`);
+      this.logger.error(
+        `Error updating attendance with ID: ${id}`,
+      );
       throw error;
     }
   }
 
-  /**
-   * Get active employees for a specific company and month
-   * Returns employees who were active (employed) during the given month
-   */
   async getActiveEmployeesForMonth(
     getActiveEmployeesDto: GetActiveEmployeesDto,
   ): Promise<IResponse<any>> {
     try {
       const { companyId, month } = getActiveEmployeesDto;
 
-      // Validate company exists
       const company = await this.companyRepository.findById(companyId);
       if (!company) {
         throw new NotFoundException(
@@ -432,7 +445,6 @@ export class AttendanceService {
         );
       }
 
-      // Get active employees for the month
       const activeEmployees =
         await this.employeeRepository.getActiveEmployeesForMonth(
           companyId,
@@ -459,12 +471,19 @@ export class AttendanceService {
     }
   }
 
-  async getAttendanceSheetByCompanyAndMonth(companyId: string, month: string): Promise<IResponse<any>> {
+  async getAttendanceSheetByCompanyAndMonth(
+    companyId: string,
+    month: string,
+  ): Promise<IResponse<any>> {
     try {
       if (!companyId || !month) {
         throw new BadRequestException('companyId and month are required');
       }
-      const sheet = await this.attendanceRepository.getAttendanceSheetByCompanyAndMonth(companyId, month);
+      const sheet =
+        await this.attendanceRepository.getAttendanceSheetByCompanyAndMonth(
+          companyId,
+          month,
+        );
       if (!sheet) {
         return {
           statusCode: HttpStatus.OK,
@@ -478,31 +497,37 @@ export class AttendanceService {
         data: sheet,
       };
     } catch (error) {
-      this.logger.error(`Error fetching attendance sheet by company and month`);
+      this.logger.error(
+        `Error fetching attendance sheet by company and month`,
+      );
       throw error;
     }
   }
 
-  async listAttendanceSheets(query: ListAttendanceSheetsDto): Promise<IResponse<any>> {
+  async listAttendanceSheets(
+    query: ListAttendanceSheetsDto,
+  ): Promise<IResponse<any>> {
     try {
-      // Validation: month cannot be used with startMonth/endMonth
       if (query.month && (query.startMonth || query.endMonth)) {
-        throw new BadRequestException('month cannot be used with startMonth or endMonth');
+        throw new BadRequestException(
+          'month cannot be used with startMonth or endMonth',
+        );
       }
 
-      // Validation: startMonth must be <= endMonth
       if (query.startMonth && query.endMonth) {
         if (query.startMonth > query.endMonth) {
-          throw new BadRequestException('startMonth must be less than or equal to endMonth');
+          throw new BadRequestException(
+            'startMonth must be less than or equal to endMonth',
+          );
         }
       }
 
-      // If both companyId and month are provided, return single record (backward compatibility)
       if (query.companyId && query.month) {
-        const sheet = await this.attendanceRepository.getAttendanceSheetByCompanyAndMonth(
-          query.companyId,
-          query.month,
-        );
+        const sheet =
+          await this.attendanceRepository.getAttendanceSheetByCompanyAndMonth(
+            query.companyId,
+            query.month,
+          );
         if (!sheet) {
           return {
             statusCode: HttpStatus.OK,
@@ -511,8 +536,9 @@ export class AttendanceService {
           };
         }
 
-        // Get company name
-        const company = await this.companyRepository.findById(query.companyId);
+        const company = await this.companyRepository.findById(
+          query.companyId,
+        );
         return {
           statusCode: HttpStatus.OK,
           message: 'OK',
@@ -526,8 +552,8 @@ export class AttendanceService {
         };
       }
 
-      // Otherwise, use list endpoint with pagination
-      const result = await this.attendanceRepository.listAttendanceSheets(query);
+      const result =
+        await this.attendanceRepository.listAttendanceSheets(query);
       return {
         statusCode: HttpStatus.OK,
         message: 'Attendance sheets retrieved successfully',
@@ -537,19 +563,21 @@ export class AttendanceService {
         },
       };
     } catch (error) {
-      this.logger.error(`Error listing attendance sheets`, error.stack);
+      this.logger.error(
+        `Error listing attendance sheets`,
+        error.stack,
+      );
       throw error;
     }
   }
 
   async deleteAttendanceSheetById(id: string): Promise<IResponse<any>> {
     try {
-      // find the sheet and delete the file from S3
-      const sheet = await this.attendanceRepository.getAttendanceSheetById(id);
+      const sheet =
+        await this.attendanceRepository.getAttendanceSheetById(id);
       if (!sheet) {
         throw new NotFoundException(`Attendance sheet not found`);
       }
-      // delete file from storage if url present
       if (sheet.attendanceSheetUrl) {
         await this.awsS3Service.deleteFile(sheet.attendanceSheetUrl);
       }
@@ -560,57 +588,89 @@ export class AttendanceService {
         data: null,
       };
     } catch (error) {
-      this.logger.error(`Error deleting attendance sheet: ${id}`);
+      this.logger.error(
+        `Error deleting attendance sheet: ${id}`,
+      );
       throw error;
     }
   }
 
-  async getAttendanceReport(companyId: string, month: string): Promise<IResponse<AttendanceReportResponseDto | null>> {
+  async getAttendanceReport(
+    companyId: string,
+    month: string,
+  ): Promise<IResponse<AttendanceReportResponseDto | null>> {
     try {
       if (!companyId || !month) {
         throw new BadRequestException('companyId and month are required');
       }
-      // Fetch company
       const company = await this.companyRepository.findById(companyId);
       if (!company) {
         throw new NotFoundException('Company not found');
       }
-      // Fetch attendance records for company+month
-      const attendanceRecords = await this.attendanceRepository.getAllAttendanceRecordsByCompanyIdAndMonth(companyId, month);
-      // Pull minimal info for report (normalize for DTO)
+      const attendanceRecords =
+        await this.attendanceRepository.getAllAttendanceRecordsByCompanyIdAndMonth(
+          companyId,
+          month,
+        );
+
       const records = (attendanceRecords || []).map((row: any) => ({
         employeeId: row.employeeID,
         employeeName: row.employeeName,
-        employeeID: row.employeeID, // Map as per API sample
+        employeeID: row.employeeID,
         departmentName: row.departmentName,
         designationName: row.designationName,
-        presentCount: row.presentCount, // Already validated
+        presentCount: row.presentCount,
       }));
-      // Compute stats
+
       const totalEmployees = records.length;
-      const totalPresent = records.reduce((sum, r) => sum + (r.presentCount || 0), 0);
-      const averageAttendance = totalEmployees ? totalPresent / totalEmployees : 0;
+      const totalPresent = records.reduce(
+        (sum, r) => sum + (r.presentCount || 0),
+        0,
+      );
+      const averageAttendance = totalEmployees
+        ? totalPresent / totalEmployees
+        : 0;
+
       const presentCountsArr = records.map((r) => r.presentCount);
-      const minPresent = presentCountsArr.length ? Math.min(...presentCountsArr) : 0;
-      const maxPresent = presentCountsArr.length ? Math.max(...presentCountsArr) : 0;
-      // Get attendanceSheet
-      const attendanceSheetObj = await this.attendanceRepository.getAttendanceSheetByCompanyAndMonth(companyId, month);
+      const minPresent = presentCountsArr.length
+        ? Math.min(...presentCountsArr)
+        : 0;
+      const maxPresent = presentCountsArr.length
+        ? Math.max(...presentCountsArr)
+        : 0;
+
+      const attendanceSheetObj =
+        await this.attendanceRepository.getAttendanceSheetByCompanyAndMonth(
+          companyId,
+          month,
+        );
       const attendanceSheet = attendanceSheetObj
-        ? { id: attendanceSheetObj.id, attendanceSheetUrl: attendanceSheetObj.attendanceSheetUrl }
+        ? {
+            id: attendanceSheetObj.id,
+            attendanceSheetUrl: attendanceSheetObj.attendanceSheetUrl,
+          }
         : null;
-      // Company minimal DTO
+
       const companyReport = {
         id: company.id,
         name: company.name,
         address: company.address,
       };
+
       const report: AttendanceReportResponseDto = {
         company: companyReport,
         month,
-        totals: { totalEmployees, totalPresent, averageAttendance, minPresent, maxPresent },
+        totals: {
+          totalEmployees,
+          totalPresent,
+          averageAttendance,
+          minPresent,
+          maxPresent,
+        },
         records,
         attendanceSheet,
       };
+
       return {
         statusCode: HttpStatus.OK,
         message: 'OK',
@@ -622,36 +682,41 @@ export class AttendanceService {
     }
   }
 
-  async getAttendanceReportPdf(companyId: string, month: string, res: any): Promise<any> {
-    // Stub for now: send JSON error or placeholder.
-    return res.status(400).json({ statusCode: 400, message: 'Invalid request', data: null });
+  async getAttendanceReportPdf(
+    companyId: string,
+    month: string,
+    res: any,
+  ): Promise<any> {
+    return res
+      .status(400)
+      .json({ statusCode: 400, message: 'Invalid request', data: null });
   }
 
-  async getByFilters(query: ListAttendanceQueryDto): Promise<IResponse<any>> {
+  async getByFilters(
+    query: ListAttendanceQueryDto,
+  ): Promise<IResponse<any>> {
     try {
-      const data = await this.attendanceRepository.getAttendanceByFilters(query);
+      const data =
+        await this.attendanceRepository.getAttendanceByFilters(query);
       return { statusCode: HttpStatus.OK, message: 'OK', data };
     } catch (error) {
-      this.logger.error('Error retrieving attendance by filters', error.stack);
+      this.logger.error(
+        'Error retrieving attendance by filters',
+        error.stack,
+      );
       throw error;
     }
   }
 
-  /**
-   * Validates that an employee was active (employed) in the company during the given month
-   * @throws BadRequestException if validation fails
-   */
   private async validateEmployeeEmploymentForMonth(
     employeeId: string,
     companyId: string,
-    month: string, // Format: YYYY-MM
+    month: string,
   ): Promise<void> {
-    // Parse the month to get first and last day
     const [year, monthNum] = month.split('-').map(Number);
-    const monthStart = new Date(year, monthNum - 1, 1); // First day of month
-    const monthEnd = new Date(year, monthNum, 0); // Last day of month
+    const monthStart = new Date(year, monthNum - 1, 1);
+    const monthEnd = new Date(year, monthNum, 0);
 
-    // Get employment history for this employee and company
     const employmentHistory =
       await this.employeeRepository.getEmploymentHistoryForCompany(
         employeeId,
@@ -664,20 +729,21 @@ export class AttendanceService {
       );
     }
 
-    // Check if any employment period overlaps with the attendance month
     const isActiveInMonth = employmentHistory.some((employment) => {
-      // Parse joining date (assuming format DD-MM-YYYY)
-      const joiningDateParts = employment.joiningDate.split('-').map(Number);
+      const joiningDateParts = employment.joiningDate
+        .split('-')
+        .map(Number);
       const joiningDate = new Date(
         joiningDateParts[2],
         joiningDateParts[1] - 1,
         joiningDateParts[0],
       );
 
-      // Parse leaving date if it exists (assuming format DD-MM-YYYY)
       let leavingDate: Date | null = null;
       if (employment.leavingDate) {
-        const leavingDateParts = employment.leavingDate.split('-').map(Number);
+        const leavingDateParts = employment.leavingDate
+          .split('-')
+          .map(Number);
         leavingDate = new Date(
           leavingDateParts[2],
           leavingDateParts[1] - 1,
@@ -685,10 +751,7 @@ export class AttendanceService {
         );
       }
 
-      // Employee must have joined before or during the month
       const joinedBeforeOrDuringMonth = joiningDate <= monthEnd;
-
-      // Employee must not have left before the month started (or still be active)
       const leftAfterMonthStarted =
         !leavingDate || leavingDate >= monthStart;
 

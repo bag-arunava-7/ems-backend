@@ -245,19 +245,19 @@ export class CompanyRepository {
 
     if (searchText) {
       where.OR = [
-        { name: { contains: searchText, mode: 'insensitive' } },
-        { address: { contains: searchText, mode: 'insensitive' } },
+       { name: { contains: searchText } },
+
+{ address: { contains: searchText } },
+
         {
           contactPersonName: {
-            contains: searchText,
-            mode: 'insensitive',
+            contains: searchText
           },
         },
         {
           contactPersonNumber: {
             contains: searchText,
-            mode: 'insensitive',
-          },
+                      },
         },
       ];
     }

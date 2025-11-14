@@ -633,9 +633,9 @@ export class EmployeeRepository {
 
     if (searchText) {
       where.OR = [
-        { firstName: { contains: searchText, mode: 'insensitive' } },
-        { lastName: { contains: searchText, mode: 'insensitive' } },
-        { id: { contains: searchText, mode: 'insensitive' } },
+       { firstName: { contains: searchText } },
+        { lastName: { contains: searchText} },
+        { id: { contains: searchText } },
       ];
     }
     if (gender && gender !== 'all') where.gender = gender as Gender;
@@ -711,19 +711,19 @@ export class EmployeeRepository {
 
     // Title and blood group filters
     if (title) where.title = title;
-    if (bloodGroup) where.bloodGroup = { contains: bloodGroup, mode: 'insensitive' };
+    if (bloodGroup) where.bloodGroup = { contains: bloodGroup };
 
     // Contact details filters (city, state, district)
     if (city || state || district) {
       where.contactDetails = {};
       if (city) {
-        where.contactDetails.city = { contains: city, mode: 'insensitive' };
+        where.contactDetails.city = { contains: city };
       }
       if (state) {
-        where.contactDetails.state = { contains: state, mode: 'insensitive' };
+        where.contactDetails.state = { contains: state };
       }
       if (district) {
-        where.contactDetails.district = { contains: district, mode: 'insensitive' };
+        where.contactDetails.district = { contains: district };
       }
     }
 
